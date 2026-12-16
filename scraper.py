@@ -12,9 +12,35 @@ load_dotenv()
 
 # Configurazione
 BASE_URL = "https://www.concorsipubblici.com"
-URL = f"{BASE_URL}/concorsi/occupazione/pro/settore-informatico-600"
+
+# Lista di tutti gli URL da monitorare (categoria principale + sotto-categorie + località)
+URLS = [
+    # Categoria principale
+    f"{BASE_URL}/concorsi/occupazione/pro/settore-informatico-600",
+    # Sotto-categorie specifiche informatiche
+    f"{BASE_URL}/concorsi/occupazione/pro/informatico-626",
+    f"{BASE_URL}/concorsi/occupazione/pro/funzionario-informatico-619",
+    f"{BASE_URL}/concorsi/occupazione/pro/istruttore-informatico-630",
+    f"{BASE_URL}/concorsi/occupazione/pro/dirigente-informatico-0-616",
+    f"{BASE_URL}/concorsi/occupazione/pro/data-manager-613",
+    f"{BASE_URL}/concorsi/occupazione/pro/collaboratore-tecnico-professionale-716",
+    f"{BASE_URL}/concorsi/occupazione/pro/analista-601",
+    f"{BASE_URL}/concorsi/occupazione/pro/funzionario-tecnico-764",
+    f"{BASE_URL}/concorsi/occupazione/pro/collaboratore-707",
+    f"{BASE_URL}/concorsi/occupazione/pro/assistente-tecnico-690",
+    f"{BASE_URL}/concorsi/occupazione/pro/esperto-tecnico-748",
+    # Pagine per località
+    f"{BASE_URL}/concorsi/occupazione/pro/settore-informatico-600/loc/emilia_romagna",
+    f"{BASE_URL}/concorsi/occupazione/pro/settore-informatico-600/loc/lazio",
+    f"{BASE_URL}/concorsi/occupazione/pro/settore-informatico-600/loc/lombardia",
+    f"{BASE_URL}/concorsi/occupazione/pro/settore-informatico-600/loc/piemonte",
+    f"{BASE_URL}/concorsi/occupazione/pro/settore-informatico-600/loc/sicilia",
+    f"{BASE_URL}/concorsi/occupazione/pro/settore-informatico-600/loc/umbria",
+    f"{BASE_URL}/concorsi/occupazione/pro/settore-informatico-600/loc/veneto",
+]
+
 DATA_FILE = "concorsi_visti.json"
-MAX_VISTI = 100  # aumentata a 100
+MAX_VISTI = 200  # aumentata per gestire più concorsi da più fonti
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID")
 
@@ -52,7 +78,7 @@ def reset_failures_counter():
         os.remove(FAILURE_COUNTER_FILE)
 
 # ------------------------------------------------------------------
-# Funzioni esistenti (modificate)
+# Funzioni per gestire i concorsi visti
 # ------------------------------------------------------------------
 def load_concorsi_visti():
     """Carica la lista degli URL dei concorsi già notificati (tutti)."""
@@ -67,75 +93,95 @@ def load_concorsi_visti():
     return []
 
 def save_concorsi_visti(visti_list):
-    """Salva la lista degli URL mantenendo solo gli ultimi 100 in ordine cronologico."""
+    """Salva la lista degli URL mantenendo solo gli ultimi MAX_VISTI in ordine cronologico."""
     with open(DATA_FILE, 'w') as f:
         # Normalizza gli URL prima di salvarli
         normalized_visti = [normalize_url(url) for url in visti_list]
         json.dump(normalized_visti[-MAX_VISTI:], f, indent=2)
 
+def estrai_concorsi_da_url(url):
+    """Estrae i concorsi da un singolo URL."""
+    try:
+        response = requests.get(url, timeout=30)
+        response.raise_for_status()
+        soup = BeautifulSoup(response.text, 'html.parser')
+        concorsi = []
+        # Trova tutti i contenitori principali
+        containers = soup.find_all('div', class_='views-rows')
+        for container in containers:
+            # Itera su tutti gli <h2> all'interno del container
+            for item in container.find_all('h2'):
+                link = item.find('a')
+                if not link:
+                    continue
+                href = link.get('href')
+                if not href:
+                    continue
+                # Costruisce URL assoluto come identificativo univoco
+                if href.startswith('/'):
+                    url_concorso = BASE_URL + href
+                else:
+                    url_concorso = href
+                # Normalizza l'URL
+                url_concorso = normalize_url(url_concorso)
+                concorso_id = link.text.strip()
+                parent = item.parent
+                dettagli = {}
+                # Estrai ente
+                ente_elem = parent.find(string=re.compile(r'Ente', re.IGNORECASE))
+                if ente_elem:
+                    ente_link = ente_elem.parent.find('a')
+                    if ente_link:
+                        dettagli['ente'] = ente_link.text.strip()
+                # Estrai scadenza
+                scadenza_elem = parent.find(string=re.compile(r'Scadenza', re.IGNORECASE))
+                if scadenza_elem:
+                    scadenza = scadenza_elem.parent.find_next('div').text.strip()
+                    dettagli['scadenza'] = scadenza
+                # Estrai località
+                localita_elem = parent.find(string=re.compile(r'Località', re.IGNORECASE))
+                if localita_elem:
+                    localita = localita_elem.parent.find_next('div').text.strip()
+                    dettagli['localita'] = localita
+                # Estrai occupazione
+                occupazione_elem = parent.find(string=re.compile(r'Occupazione', re.IGNORECASE))
+                if occupazione_elem:
+                    occupazione = occupazione_elem.parent.find_next('div').text.strip()
+                    dettagli['occupazione'] = occupazione
+                # Estrai posti
+                posti_elem = parent.find(string=re.compile(r'Posti', re.IGNORECASE))
+                if posti_elem:
+                    posti = posti_elem.parent.find_next('div').text.strip()
+                    dettagli['posti'] = posti
+                # Estrai descrizione
+                descrizione_elem = parent.find('p') or parent.find('div', class_=re.compile(r'descrizione|testo', re.IGNORECASE))
+                if descrizione_elem:
+                    dettagli['descrizione'] = descrizione_elem.text.strip()
+                concorsi.append({
+                    'id': concorso_id,
+                    'url': url_concorso,
+                    'dettagli': dettagli
+                })
+        return concorsi
+    except Exception as e:
+        print(f"Errore durante lo scraping di {url}: {e}")
+        return []
+
 def estrai_concorsi():
-    """Estrae i concorsi solo dai contenitori <div class="views-rows">."""
-    response = requests.get(URL)
-    response.raise_for_status()  # solleva eccezione se HTTP non 200
-    soup = BeautifulSoup(response.text, 'html.parser')
-    concorsi = []
-    # Trova tutti i contenitori principali
-    containers = soup.find_all('div', class_='views-rows')
-    for container in containers:
-        # Itera su tutti gli <h2> all'interno del container
-        for item in container.find_all('h2'):
-            link = item.find('a')
-            if not link:
-                continue
-            href = link.get('href')
-            if not href:
-                continue
-            # Costruisce URL assoluto come identificativo univoco
-            if href.startswith('/'):
-                url_concorso = BASE_URL + href
-            else:
-                url_concorso = href
-            # Normalizza l'URL
-            url_concorso = normalize_url(url_concorso)
-            concorso_id = link.text.strip()
-            parent = item.parent
-            dettagli = {}
-            # Estrai ente
-            ente_elem = parent.find(string=re.compile(r'Ente', re.IGNORECASE))
-            if ente_elem:
-                ente_link = ente_elem.parent.find('a')
-                if ente_link:
-                    dettagli['ente'] = ente_link.text.strip()
-            # Estrai scadenza
-            scadenza_elem = parent.find(string=re.compile(r'Scadenza', re.IGNORECASE))
-            if scadenza_elem:
-                scadenza = scadenza_elem.parent.find_next('div').text.strip()
-                dettagli['scadenza'] = scadenza
-            # Estrai località
-            localita_elem = parent.find(string=re.compile(r'Località', re.IGNORECASE))
-            if localita_elem:
-                localita = localita_elem.parent.find_next('div').text.strip()
-                dettagli['localita'] = localita
-            # Estrai occupazione
-            occupazione_elem = parent.find(string=re.compile(r'Occupazione', re.IGNORECASE))
-            if occupazione_elem:
-                occupazione = occupazione_elem.parent.find_next('div').text.strip()
-                dettagli['occupazione'] = occupazione
-            # Estrai posti
-            posti_elem = parent.find(string=re.compile(r'Posti', re.IGNORECASE))
-            if posti_elem:
-                posti = posti_elem.parent.find_next('div').text.strip()
-                dettagli['posti'] = posti
-            # Estrai descrizione
-            descrizione_elem = parent.find('p') or parent.find('div', class_=re.compile(r'descrizione|testo', re.IGNORECASE))
-            if descrizione_elem:
-                dettagli['descrizione'] = descrizione_elem.text.strip()
-            concorsi.append({
-                'id': concorso_id,
-                'url': url_concorso,
-                'dettagli': dettagli
-            })
-    return concorsi
+    """Estrae i concorsi da tutti gli URL configurati, deduplicando per URL."""
+    tutti_concorsi = []
+    visti_urls = set()
+    
+    for url in URLS:
+        print(f"Scraping: {url}")
+        concorsi = estrai_concorsi_da_url(url)
+        for concorso in concorsi:
+            if concorso['url'] not in visti_urls:
+                visti_urls.add(concorso['url'])
+                tutti_concorsi.append(concorso)
+    
+    print(f"Totale concorsi unici estratti: {len(tutti_concorsi)}")
+    return tutti_concorsi
 
 async def invia_telegram(concorso):
     """Invia notifica via Telegram con tutti i dettagli disponibili."""
@@ -195,7 +241,7 @@ async def main():
             # Controlla se l'URL normalizzato è già presente nella lista
             if not any(normalize_url(u) == normalized_current for u in concorsi_visti):
                 concorsi_nuovi.append(concorso)
-                concorsi_visti.append(normalize_url(concorso['url']))
+                concorsi_visti.append(normalized_current)
         for concorso in concorsi_nuovi:
             await invia_telegram(concorso)
             print(f"Notificato: {concorso['url']}")
@@ -212,8 +258,8 @@ async def main():
 
         if consecutive_failures >= MAX_CONSECUTIVE_FAILURES:
             await invia_avviso_telegram(
-                f"⚠️ <b>Avviso Scraper</b> ⚠️\\n\\n"
-                f"Lo scraper ha fallito <b>{MAX_CONSECUTIVE_FAILURES} volte consecutive</b>.\\n"
+                f"⚠️ <b>Avviso Scraper</b> ⚠️\n\n"
+                f"Lo scraper ha fallito <b>{MAX_CONSECUTIVE_FAILURES} volte consecutive</b>.\n"
                 f"Ultimo errore: <code>{error_msg}</code>"
             )
             reset_failures_counter()
@@ -227,8 +273,8 @@ async def main():
 
         if consecutive_failures >= MAX_CONSECUTIVE_FAILURES:
             await invia_avviso_telegram(
-                f"⚠️ <b>Avviso Scraper</b> ⚠️\\n\\n"
-                f"Lo scraper ha fallito <b>{MAX_CONSECUTIVE_FAILURES} volte consecutive</b>.\\n"
+                f"⚠️ <b>Avviso Scraper</b> ⚠️\n\n"
+                f"Lo scraper ha fallito <b>{MAX_CONSECUTIVE_FAILURES} volte consecutive</b>.\n"
                 f"Ultimo errore: <code>{error_msg[:4096]}</code>"
             )
             reset_failures_counter()
