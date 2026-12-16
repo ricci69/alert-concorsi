@@ -23,7 +23,7 @@ IT_KEYWORDS = [
 ]
 
 DATA_FILE = "concorsi_visti.json"
-MAX_VISTI = 200
+MAX_VISTI = 500  # aumentato per gestire più concorsi da più fonti ed evitare notifiche duplicate
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID")
 
