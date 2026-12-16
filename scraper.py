@@ -12,35 +12,18 @@ load_dotenv()
 
 # Configurazione
 BASE_URL = "https://www.concorsipubblici.com"
+MAIN_CATEGORY_URL = f"{BASE_URL}/concorsi/occupazione/pro/settore-informatico-600"
 
-# Lista di tutti gli URL da monitorare (categoria principale + sotto-categorie + località)
-URLS = [
-    # Categoria principale
-    f"{BASE_URL}/concorsi/occupazione/pro/settore-informatico-600",
-    # Sotto-categorie specifiche informatiche
-    f"{BASE_URL}/concorsi/occupazione/pro/informatico-626",
-    f"{BASE_URL}/concorsi/occupazione/pro/funzionario-informatico-619",
-    f"{BASE_URL}/concorsi/occupazione/pro/istruttore-informatico-630",
-    f"{BASE_URL}/concorsi/occupazione/pro/dirigente-informatico-0-616",
-    f"{BASE_URL}/concorsi/occupazione/pro/data-manager-613",
-    f"{BASE_URL}/concorsi/occupazione/pro/collaboratore-tecnico-professionale-716",
-    f"{BASE_URL}/concorsi/occupazione/pro/analista-601",
-    f"{BASE_URL}/concorsi/occupazione/pro/funzionario-tecnico-764",
-    f"{BASE_URL}/concorsi/occupazione/pro/collaboratore-707",
-    f"{BASE_URL}/concorsi/occupazione/pro/assistente-tecnico-690",
-    f"{BASE_URL}/concorsi/occupazione/pro/esperto-tecnico-748",
-    # Pagine per località
-    f"{BASE_URL}/concorsi/occupazione/pro/settore-informatico-600/loc/emilia_romagna",
-    f"{BASE_URL}/concorsi/occupazione/pro/settore-informatico-600/loc/lazio",
-    f"{BASE_URL}/concorsi/occupazione/pro/settore-informatico-600/loc/lombardia",
-    f"{BASE_URL}/concorsi/occupazione/pro/settore-informatico-600/loc/piemonte",
-    f"{BASE_URL}/concorsi/occupazione/pro/settore-informatico-600/loc/sicilia",
-    f"{BASE_URL}/concorsi/occupazione/pro/settore-informatico-600/loc/umbria",
-    f"{BASE_URL}/concorsi/occupazione/pro/settore-informatico-600/loc/veneto",
+# Parole chiave per identificare sotto-categorie informatiche rilevanti
+IT_KEYWORDS = [
+    'informatico', 'informatica', 'analista', 'data-manager', 'data_manager',
+    'collaboratore-tecnico', 'collaboratore-707', 'funzionario-tecnico', 'funzionario-informatico',
+    'istruttore-informatico', 'dirigente-informatico', 'esperto-tecnico',
+    'assistente-tecnico', 'tecnico-informatico', 'programmatore', 'sistemista'
 ]
 
 DATA_FILE = "concorsi_visti.json"
-MAX_VISTI = 200  # aumentata per gestire più concorsi da più fonti
+MAX_VISTI = 200
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID")
 
@@ -52,6 +35,75 @@ MAX_CONSECUTIVE_FAILURES = 3
 def normalize_url(url):
     """Rende gli URL comparabili rimuovendo slash finali e convertendo a minuscolo."""
     return url.rstrip('/').lower()
+
+# ------------------------------------------------------------------
+# Auto-discovery degli URL da monitorare
+# ------------------------------------------------------------------
+def discover_urls_to_monitor():
+    """
+    Scopre automaticamente tutti gli URL da monitorare dalla pagina principale:
+    - La categoria principale
+    - Tutte le sotto-categorie che contengono parole chiave IT
+    - Tutte le pagine per località (sotto /loc/)
+    """
+    print(f"Discovering URLs from: {MAIN_CATEGORY_URL}")
+    response = requests.get(MAIN_CATEGORY_URL, timeout=30)
+    response.raise_for_status()
+    soup = BeautifulSoup(response.text, 'html.parser')
+    
+    urls = set()
+    
+    # Aggiungi sempre la categoria principale
+    urls.add(MAIN_CATEGORY_URL)
+    
+    # Trova tutti i link nella pagina
+    for link in soup.find_all('a', href=True):
+        href = link.get('href')
+        if not href:
+            continue
+        
+        # Costruisci URL assoluto
+        if href.startswith('/'):
+            full_url = BASE_URL + href
+        else:
+            full_url = href
+        
+        full_url = normalize_url(full_url)
+        
+        # Filtra: solo URL sotto /concorsi/occupazione/pro/
+        if '/concorsi/occupazione/pro/' not in full_url:
+            continue
+        
+        # Escludi la categoria principale (già aggiunta) e pagine non rilevanti
+        if full_url == normalize_url(MAIN_CATEGORY_URL):
+            continue
+        
+        # Controlla se è una pagina di località (/loc/)
+        if '/loc/' in full_url:
+            urls.add(full_url)
+            print(f"  Found location page: {full_url}")
+            continue
+        
+        # Controlla se è una sotto-categoria rilevante (contiene parole chiave IT)
+        for keyword in IT_KEYWORDS:
+            if keyword in full_url:
+                urls.add(full_url)
+                print(f"  Found IT sub-category: {full_url}")
+                break
+    
+    sorted_urls = sorted(urls)
+    print(f"Total URLs to monitor: {len(sorted_urls)}")
+    return sorted_urls
+
+# Cache degli URL scoperti (evita richieste ripetute se chiamato più volte)
+_discovered_urls = None
+
+def get_urls_to_monitor():
+    """Restituisce la lista degli URL da monitorare (con cache)."""
+    global _discovered_urls
+    if _discovered_urls is None:
+        _discovered_urls = discover_urls_to_monitor()
+    return _discovered_urls
 
 # ------------------------------------------------------------------
 # Funzioni per gestire il contatore dei fallimenti consecutivi
@@ -168,11 +220,12 @@ def estrai_concorsi_da_url(url):
         return []
 
 def estrai_concorsi():
-    """Estrae i concorsi da tutti gli URL configurati, deduplicando per URL."""
+    """Estrae i concorsi da tutti gli URL scoperti, deduplicando per URL."""
+    urls = get_urls_to_monitor()
     tutti_concorsi = []
     visti_urls = set()
     
-    for url in URLS:
+    for url in urls:
         print(f"Scraping: {url}")
         concorsi = estrai_concorsi_da_url(url)
         for concorso in concorsi:
