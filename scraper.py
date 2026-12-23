@@ -46,7 +46,7 @@ def discover_urls_to_monitor():
     Scopre automaticamente tutti gli URL da monitorare dalla pagina principale:
     - La categoria principale
     - Tutte le sotto-categorie che contengono parole chiave IT
-    - Tutte le pagine per località (sotto /loc/)
+    (Location pages /loc/ rimosse: troppi falsi positivi, le sotto-categorie IT coprono tutto)
     """
     print(f"Discovering URLs from: {MAIN_CATEGORY_URL}")
     response = requests.get(MAIN_CATEGORY_URL, timeout=30)
@@ -76,14 +76,12 @@ def discover_urls_to_monitor():
         if '/concorsi/occupazione/pro/' not in full_url:
             continue
         
-        # Escludi la categoria principale (già aggiunta) e pagine non rilevanti
+        # Escludi la categoria principale (già aggiunta)
         if full_url == normalize_url(MAIN_CATEGORY_URL):
             continue
         
-        # Controlla se è una pagina di località (/loc/)
+        # Escludi pagine location (/loc/) - troppi falsi positivi
         if '/loc/' in full_url:
-            urls.add(full_url)
-            print(f"  Found location page: {full_url}")
             continue
         
         # Controlla se è una sotto-categoria rilevante (contiene parole chiave IT)
