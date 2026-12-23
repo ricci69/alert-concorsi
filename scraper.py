@@ -15,11 +15,13 @@ BASE_URL = "https://www.concorsipubblici.com"
 MAIN_CATEGORY_URL = f"{BASE_URL}/concorsi/occupazione/pro/settore-informatico-600"
 
 # Parole chiave per identificare sotto-categorie informatiche rilevanti
+# SOLO termini esplicitamente IT - NO "tecnico" generico (troppi falsi positivi: ingegneri civili, geometri, ecc.)
 IT_KEYWORDS = [
-    'informatico', 'informatica', 'analista', 'data-manager', 'data_manager',
-    'collaboratore-tecnico', 'collaboratore-707', 'funzionario-tecnico', 'funzionario-informatico',
-    'istruttore-informatico', 'dirigente-informatico', 'esperto-tecnico',
-    'assistente-tecnico', 'tecnico-informatico', 'programmatore', 'sistemista'
+    'informatico', 'informatica',
+    'analista', 'data-manager', 'data_manager',
+    'funzionario-informatico', 'istruttore-informatico', 'dirigente-informatico',
+    'tecnico-informatico', 'programmatore', 'sistemista',
+    'collaboratore-707',  # ID specifico per collaboratore informatico
 ]
 
 DATA_FILE = "concorsi_visti.json"
