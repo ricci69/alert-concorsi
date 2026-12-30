@@ -93,6 +93,7 @@ def estrai_concorsi():
         return concorsi
 
     # Ogni concorso è un link <a> diretto dentro la lista.
+    # Le card hanno classe 'filtribandi-card' e contengono scadenza e studio
     for a in lista.find_all('a', href=True):
         href = a.get('href')
         if not href:
@@ -113,6 +114,7 @@ def estrai_concorsi():
         if concorso_id.startswith('Primo piano'):
             concorso_id = concorso_id[len('Primo piano'):].strip()
 
+        # Estrai dettagli
         dettagli = {}
 
         # Posti dal titolo (es. "5 posti di ...")
@@ -120,11 +122,11 @@ def estrai_concorsi():
         if posti_match:
             dettagli['posti'] = posti_match.group(1)
 
-        # Scadenza e titolo studio: cercare nei div sibling della struttura
+        # Scadenza e titolo studio: cercare nei div fratelli della struttura
         # I div con info sono nei fratelli dopo l'àncora
         parent = a.find_parent('div')
         if parent:
-            scad_div = parent.find('div', class_='filtribandi-scad')
+            scad_div = a.find('div', class_='filtribandi-scad')
             if scad_div:
                 scad_text = scad_div.get_text(' ', strip=True)
                 date_match = re.search(
@@ -137,7 +139,7 @@ def estrai_concorsi():
                 if days_match:
                     dettagli['giorni'] = int(days_match.group(1))
 
-            studio_div = parent.find('div', class_='filtribandi-studio')
+            studio_div = a.find('div', class_='filtribandi-studio')
             if studio_div:
                 studio_text = studio_div.get_text(' ', strip=True)
                 if 'Laurea' in studio_text:
@@ -157,9 +159,8 @@ def estrai_concorsi():
 # ------------------------------------------------------------------
 # Notifiche Telegram
 # ------------------------------------------------------------------
-async def invia_telegram(concorso):
-    """Invia notifica via Telegram con tutti i dettagli disponibili."""
-    bot = Bot(token=TELEGRAM_TOKEN)
+def format_telegram_message(concorso):
+    """Costruisce il messaggio Telegram per un concorso."""
     message = f"🆕 *Nuovo concorso informatico!*\n\n"
     message += f"📌 *{concorso['id']}*\n"
     message += f"🔗 {concorso['url']}\n"
@@ -169,8 +170,13 @@ async def invia_telegram(concorso):
         message += f"Titolo di studio: {concorso['dettagli']['titolo_studio']}\n"
     if 'scadenza' in concorso['dettagli']:
         message += f"Scadenza: {concorso['dettagli']['scadenza']}\n"
-    if 'giorni' in concorso['dettagli']:
-        message += f"Tra: {concorso['dettagli']['giorni']} giorni\n"
+    return message
+
+
+async def invia_telegram(concorso):
+    """Invia notifica via Telegram con tutti i dettagli disponibili."""
+    bot = Bot(token=TELEGRAM_TOKEN)
+    message = format_telegram_message(concorso)
     await bot.send_message(chat_id=TELEGRAM_CHAT_ID, text=message, parse_mode='Markdown')
 
 
@@ -185,47 +191,45 @@ async def invia_avviso_telegram(testo):
 # ------------------------------------------------------------------
 async def main():
     consecutive_failures = load_failures_counter()
-    
+
+    concorsi = estrai_concorsi()
+    if not concorsi:
+        consecutive_failures += 1
+        save_failures_counter(consecutive_failures)
+        print("Nessun concorso estratto, considerata come fallimento.")
+        return
+
+    # Dry-run: esegui estrazione e mostra cosa sarebbe notificato
+    if '--dry-run' in sys.argv:
+        print(f"Dry-run: {len(concorsi)} concorsi trovati")
+        
+        # Carica URL già visti per mostrare cosa è nuovo vs già notificato
+        concorsi_visti = load_concorsi_visti()
+        concorsi_visti_norm = set()
+        for u in concorsi_visti:
+            concorsi_visti_norm.add(normalize_url(u))
+            
+        # Conta nuovi vs già notificati
+        nuovi = []
+        gia_visti = []
+        for c in concorsi:
+            norm = normalize_url(c['url'])
+            if norm in concorsi_visti_norm:
+                gia_visti.append(c)
+            else:
+                nuovi.append(c)
+                
+        print(f"  -> Di questi, {len(nuovi)} sono NUOVI e {len(gia_visti)} già notificati")
+        if nuovi:
+            print("  Nuovi concorsi - messaggi che sarebbero inviati su Telegram:")
+            for i, concorso in enumerate(nuovi):
+                print(f"  ── Messaggio {i+1} ──")
+                print(format_telegram_message(concorso))
+                print()
+        print("Dry-run completato - nessun messaggio inviato")
+        return
+
     try:
-        concorsi = estrai_concorsi()
-
-        if not concorsi:
-            consecutive_failures += 1
-            save_failures_counter(consecutive_failures)
-            print("Nessun concorso estratto, considerata come fallimento.")
-            return
-
-        # Dry-run: esegui estrazione e mostra cosa sarebbe notificato
-        if '--dry-run' in sys.argv:
-            print(f"Dry-run: {len(concorsi)} concorsi trovati")
-
-            concorsi_visti = load_concorsi_visti()
-            concorsi_visti_norm = set()
-            for u in concorsi_visti:
-                concorsi_visti_norm.add(normalize_url(u))
-
-            nuovi = []
-            gia_visti = []
-            for c in concorsi:
-                norm = normalize_url(c['url'])
-                if norm in concorsi_visti_norm:
-                    gia_visti.append(c)
-                else:
-                    nuovi.append(c)
-
-            print(f"  -> Di questi, {len(nuovi)} sono NUOVI e {len(gia_visti)} già notificati")
-            if nuovi:
-                print("  Nuovi concorsi:")
-                for i, concorso in enumerate(nuovi[:3]):
-                    print(f"    [{i+1}] {concorso['id'][:50]}...")
-            if gia_visti:
-                print("  Già notificati (ultimi):")
-                for i, concorso in enumerate(gia_visti[:2]):
-                    print(f"    [{i+1}] {concorso['id'][:50]}...")
-            print("Dry-run completato - nessun messaggio inviato")
-            return
-
-        # Success: resetta il contatore dei fallimenti
         reset_failures_counter()
 
         concorsi_visti = load_concorsi_visti()
